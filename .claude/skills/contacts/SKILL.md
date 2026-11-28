@@ -1,9 +1,9 @@
 ---
 name: contacts
-description: macOS 연락처(Contacts/AddressBook) CLI. 이름·소속·번호·이메일로 사람을 찾고(읽기 전용), 전화/이메일 핸들을 이름으로 역조회하며, 새 연락처를 추가(add, Contacts.app 경유·미리보기+확인)한다. 어느 폴더·세션에서든 셸 명령 `contacts`로 실행. "OO 번호/이메일 뭐였지", "OO 소속이 어디", "이 번호 누구야", "OO 연락처 추가해줘", 메일·메시지 답장 전 상대 연락처 확인 등 연락처 작업이면 이 스킬을 먼저 본다. (수정·삭제는 범위 밖.)
+description: macOS 연락처(Contacts/AddressBook) CLI. 이름·소속·번호·이메일로 사람을 찾고(읽기 전용), 전화/이메일 핸들을 이름으로 역조회하며, 새 연락처를 추가(add)하고 기존 연락처를 수정(update)·병합(merge)하며 중복을 찾는다(dupes). 쓰기는 Contacts.app 경유·미리보기+확인. 어느 폴더·세션에서든 셸 명령 `contacts`로 실행. "OO 번호/이메일 뭐였지", "OO 소속이 어디", "이 번호 누구야", "OO 연락처 추가해줘", "OO 번호 바꿔/소속 고쳐줘", "중복 연락처 합쳐줘", 메일·메시지 답장 전 상대 연락처 확인 등 연락처 작업이면 이 스킬을 먼저 본다. (단독 삭제는 범위 밖.)
 ---
 
-# contacts — macOS 연락처 읽기 CLI
+# contacts — macOS 연락처 CLI
 
 macOS **연락처(Contacts)** 앱의 로컬 DB(`~/Library/Application Support/AddressBook/**/AddressBook-v22.abcddb`)를
 **읽기 전용**으로 읽는 Python CLI. **Claude 슬래시 스킬이 아니라 PATH에 설치된 셸 명령**이다
@@ -29,7 +29,13 @@ contacts lookup <handle> [--json]   # 역방향: 전화/이메일 → 이름
 contacts list [--limit N] [--json]  # 전체 연락처 간략 목록
 contacts add [표시이름] [--first F --last L] [--org O] [--title T] \
              [--phone [라벨:]N ...] [--email [라벨:]E ...] [--dry-run] [--force]
+contacts update <대상> [--first F] [--last L] [--org O] [--title T] \
+             [--add-phone [라벨:]N] [--remove-phone N] [--set-phone-label 라벨:N] \
+             [--add-email [라벨:]E] [--remove-email E] [--set-email-label 라벨:E] [--dry-run] [--force]
+contacts merge <남길 대상> <지울 대상> [--prefer-drop] [--first/--last/--org/--title …] [--dry-run] [--force]
+contacts dupes [--limit N] [--json]  # 같은 번호·메일을 가진 카드(읽기 전용)
 ```
+`<대상>` = 이름·번호·메일 또는 레코드 id(`…:ABPerson`, `show` 출력의 🆔 / `--json` 의 `ids`).
 
 ### add (연락처 생성) — ⚠️ 외부/영구 동작
 - **사용자가 명시적으로 "추가/저장해줘"라고 할 때만** 실행한다. 추측해서 만들지 않는다.
@@ -47,6 +53,19 @@ contacts add [표시이름] [--first F --last L] [--org O] [--title T] \
 - 대상은 **기본 계정(보통 iCloud)**.
 - 생성 직후엔 동기화·색인 지연으로 `search`에 바로 안 보일 수 있다.
 
+### update / merge (기존 연락처 수정·병합) — ⚠️ 외부/영구 동작
+- **사용자가 명시적으로 고치라/합치라고 할 때만.** 먼저 `--dry-run` 미리보기(바뀌기 전→후)를 보여 주고 확정받은 뒤 `--force`.
+- 대상이 **정확히 1장일 때만** 진행한다. 여러 명이 맞거나 같은 사람이 Contacts.app 에 2장 이상이면
+  후보와 id 를 출력하고 멈춘다 → id 로 다시 지정하거나 `merge` 를 제안한다. 추측해서 고르지 않는다.
+- 쓰기 직전 vCard 를 `~/.local/state/contacts/backup/` 에 백업한다(update=수정 전, merge=두 카드). 결과 보고에 백업 경로를 함께 알린다.
+- `merge A B`: B 의 번호·메일을 A 에 합집합으로 옮기고(라벨 유지), A 의 빈 이름·소속·직함만 B 값으로 채운다
+  (`--prefer-drop` 이면 B 값 우선, `--first` 등으로 직접 지정 가능). 옮긴 것을 다시 읽어 확인한 뒤 **B 를 삭제**한다.
+  주소·메모·생일·사진은 옮기지 않으므로 B 에 그런 정보가 있으면 사용자에게 먼저 알린다.
+- 사무실 번호가 다른 사람에게 넘어간 경우: 옛 사람 `update --remove-phone`, 새 사람 `update --add-phone work:…`.
+- `add` 가 중복을 감지하면 `--force` 로 밀지 말고 `update`/`merge` 를 쓴다.
+- 연락처를 **단독으로 지우는 명령은 없다**(의도적). 삭제 요청은 사용자가 연락처 앱에서 하도록 안내한다.
+- Contacts.app 이 동기화 중이면 한 건에 수 분 걸릴 수 있다. 시간 초과가 나면 재실행 전에 `show` 로 반영 여부부터 확인한다.
+
 ### 매칭 규칙 (느슨함)
 - **이름·별명·소속·직함·부서**: 부분 일치, 대소문자 무시(`현석` → 정현석·성현석 …).
 - **전화번호**: 숫자만 추출해 **끝 8자리** suffix 매칭. `010…`이든 `+8210…`이든 무관.
@@ -60,7 +79,8 @@ contacts add [표시이름] [--first F --last L] [--org O] [--title T] \
   ```
   { "name", "first", "last", "nickname", "org", "title", "department",
     "phones": [{"label","number"}], "emails": [{"label","address"}],
-    "birthday": "YYYY-MM-DD"|null, "sources": ["<소스8>", …] }
+    "birthday": "YYYY-MM-DD"|null, "sources": ["<소스8>", …],
+    "ids": ["<UUID>:ABPerson", …] }
   ```
   - `label`은 정규화됨(`mobile`/`home`/`work`/…), 커스텀 라벨은 소문자 원문.
   - `sources`는 이 카드가 합쳐진 소스 DB 식별자(중복 병합 흔적). 2개 이상이면 여러 계정에 있던 것.
@@ -76,5 +96,5 @@ contacts add [표시이름] [--first F --last L] [--org O] [--title T] \
 - **프라이버시**: 사용자의 개인 연락처다. 요청 범위를 넘어 무단으로 전체를 덤프하지 말 것.
 
 ## 범위 밖
-기존 연락처 **수정·삭제**(추가 add는 지원). vCard 내보내기, 탭 자동완성, 계정 지정, 커스텀 라벨은 향후 후보.
+연락처 **단독 삭제**(의도적으로 없음), 주소·메모·생일 편집. vCard 내보내기, 탭 자동완성, 계정 지정, 커스텀 라벨은 향후 후보.
 (연락처를 iCloud로 **대량** 넣는 작업은 별개 파이프라인 `ji-google-workspace-admin/contacts/`(조직 명부 CardDAV 동기화) 참조 — 이 CLI의 add는 1건 대화형 추가용.)
