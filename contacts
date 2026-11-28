@@ -886,9 +886,20 @@ def write_ops(pid, ops):
         _die(out)
 
 
+def phone_key(raw):
+    """쓰기용 번호 동일성 키: 전체 자릿수 비교, 한국 국가코드만 정규화(+82 10… → 010…).
+    검색용 끝 8자리 매칭과 달리 010-1234-5678 과 02-1234-5678 을 다른 번호로 본다."""
+    d = digits(raw)
+    if d.startswith("0082"):
+        d = d[2:]
+    if d.startswith("82") and len(d) >= 10:
+        d = "0" + d[2:]
+    return d
+
+
 def _find_phone(person, raw):
-    d = digits(raw)[-8:]
-    return [x for x in person["phones"] if d and digits(x["value"])[-8:] == d]
+    k = phone_key(raw)
+    return [x for x in person["phones"] if k and phone_key(x["value"]) == k]
 
 
 def _find_email(person, raw):
@@ -1039,9 +1050,9 @@ def cmd_dupes(cards, args):
         print(f"⚠️ Contacts.app 목록을 못 읽어 모든 소스를 봅니다: {out}", file=sys.stderr)
     by = {}
     for r in raw:
-        for h in r.phone8:
-            if len(h) >= 7:
-                by.setdefault(("p", h), []).append(r)
+        for k in {phone_key(v) for _, v in r.phones}:
+            if len(k) >= 7:
+                by.setdefault(("p", k), []).append(r)
         for e in r.email_norm:
             by.setdefault(("e", e), []).append(r)
     groups, seen = [], set()
@@ -1052,7 +1063,7 @@ def cmd_dupes(cards, args):
         seen.add(key)
         shown = rs[0].phones if kind == "p" else rs[0].emails
         disp = next((v for _, v in shown
-                     if (digits(v)[-8:] == h if kind == "p" else v.lower() == h)), h)
+                     if (phone_key(v) == h if kind == "p" else v.lower() == h)), h)
         groups.append((disp, rs))
     if args.json:
         print(json.dumps([{"handle": d, "cards": [
