@@ -28,7 +28,7 @@ contacts show <query> [--json]      # 단일 인물 전체 카드 (여러 매칭
 contacts lookup <handle> [--json]   # 역방향: 전화/이메일 → 이름
 contacts list [--limit N] [--json]  # 전체 연락처 간략 목록
 contacts add [표시이름] [--first F --last L] [--org O] [--title T] \
-             [--phone N ...] [--email E ...] [--dry-run] [--force]
+             [--phone [라벨:]N ...] [--email [라벨:]E ...] [--dry-run] [--force]
 ```
 
 ### add (연락처 생성) — ⚠️ 외부/영구 동작
@@ -39,7 +39,12 @@ contacts add [표시이름] [--first F --last L] [--org O] [--title T] \
 - 비대화형(에이전트 Bash)에선 확인 프롬프트를 못 받으므로, 사용자 승인이 분명할 때만 `--force`로 만든다.
 - 이름: `--first`/`--last`가 우선. 표시이름만 주면 **CJK·단일토큰은 성(last)에 통째로**, 서양식(공백)만
   마지막 토큰을 성으로 분해. 애매하면 `--first/--last`를 명시.
-- 전화 라벨은 mobile, 이메일 라벨은 home 고정(MVP). 대상은 **기본 계정(보통 iCloud)**.
+- **라벨은 값 앞에 `라벨:`** — `--phone work:064-710-3392 --phone 010-1234-5678 --email home:a@b.com`.
+  전화: mobile/iphone/main/home/work/other/homefax/workfax/pager (기본 mobile).
+  이메일: home/work/school/icloud/other (기본: **`--org` 있으면 work**, 없으면 home).
+  한글 별칭 휴대폰·직장·회사·집·기타도 된다. 목록에 없는 접두어는 오타로 보고 멈춘다.
+  업무 연락처의 사무실 유선번호는 `work:` 를 붙여 준다.
+- 대상은 **기본 계정(보통 iCloud)**.
 - 생성 직후엔 동기화·색인 지연으로 `search`에 바로 안 보일 수 있다.
 
 ### 매칭 규칙 (느슨함)
@@ -71,5 +76,5 @@ contacts add [표시이름] [--first F --last L] [--org O] [--title T] \
 - **프라이버시**: 사용자의 개인 연락처다. 요청 범위를 넘어 무단으로 전체를 덤프하지 말 것.
 
 ## 범위 밖
-기존 연락처 **수정·삭제**(추가 add는 지원). vCard 내보내기, 탭 자동완성, 라벨/계정 지정은 향후 후보.
+기존 연락처 **수정·삭제**(추가 add는 지원). vCard 내보내기, 탭 자동완성, 계정 지정, 커스텀 라벨은 향후 후보.
 (연락처를 iCloud로 **대량** 넣는 작업은 별개 파이프라인 `ji-google-workspace-admin/contacts/`(조직 명부 CardDAV 동기화) 참조 — 이 CLI의 add는 1건 대화형 추가용.)
