@@ -378,11 +378,60 @@ def _print_cards(cards, as_json, brief=False):
 
 
 # --------------------------------------------------------------------------
+# 라벨 — `라벨:값` 표기. 접두어가 아래 표준 라벨일 때만 라벨로 본다.
+# 그래서 'a:b@host' 같은 값의 ':' 는 라벨로 오인하지 않는다(접두어 'a' 는 라벨 아님).
+# 값: CLI 별칭(소문자) → Contacts 내부 라벨 상수(CNLabelWork 등과 같은 문자열).
+# AppleScript 에 'work' 같은 평문을 넘기면 커스텀 라벨 'work' 로 저장되고 iCloud 동기화를
+# 한 바퀴 돌아야 표준형이 된다. 상수를 넘기면 바로 표준 라벨(앱에서 '직장')로 저장된다.
+# --------------------------------------------------------------------------
+PHONE_LABELS = {
+    "mobile": "_$!<Mobile>!$_", "iphone": "iPhone", "main": "_$!<Main>!$_",
+    "home": "_$!<Home>!$_", "work": "_$!<Work>!$_", "other": "_$!<Other>!$_",
+    "homefax": "_$!<HomeFAX>!$_", "workfax": "_$!<WorkFAX>!$_",
+    "pager": "_$!<Pager>!$_",
+}
+EMAIL_LABELS = {
+    "home": "_$!<Home>!$_", "work": "_$!<Work>!$_", "school": "_$!<School>!$_",
+    "icloud": "iCloud", "other": "_$!<Other>!$_",
+}
+_LABEL_ALIASES = {"home-fax": "homefax", "work-fax": "workfax",
+                  "휴대폰": "mobile", "휴대전화": "mobile", "직장": "work",
+                  "회사": "work", "집": "home", "기타": "other"}
+
+
+def parse_labeled(raw, table, default):
+    """'work:064-710-3392' → ('work', '064-710-3392'). 접두어가 table 에 없으면
+    전체를 값으로 보고 default 라벨. 반환 라벨은 CLI 별칭(소문자)."""
+    s = (raw or "").strip()
+    head, sep, tail = s.partition(":")
+    if sep:
+        key = _LABEL_ALIASES.get(head.strip().lower(), head.strip().lower())
+        if key in table and tail.strip():
+            return key, tail.strip()
+        # 오타 라벨('wrok:010…')이 값으로 저장되는 것을 막는다.
+        # 전화: ':' 가 남으면 라벨 오타. 이메일: ':' 앞에 '@' 가 없고 뒤에 있으면 라벨 오타.
+        if table is PHONE_LABELS or ("@" not in head and "@" in tail):
+            _die(f"알 수 없는 라벨 '{head}' ({raw!r}). 쓸 수 있는 라벨: "
+                 + ", ".join(table))
+    return default, s
+
+
+# --------------------------------------------------------------------------
 # 쓰기 (add) — 유일한 비-read-only 경로. abcddb는 절대 안 건드리고,
 # Contacts.app 을 osascript 로 구동해 카드를 만든다(공식 경로, iCloud 동기화 정상).
 # 이름/번호/이메일은 AppleScript 문자열 보간이 아니라 argv 로 넘겨 인젝션을 원천 차단한다
-# (messages-cli send 와 같은 패턴). 전화 개수·이메일 개수를 argv 안에 정수로 실어 파싱.
+# (messages-cli send 와 같은 패턴). 전화 개수·이메일 개수를 argv 안에 정수로 싣고,
+# 그 뒤에 (라벨, 값) 쌍을 차례로 싣는다.
 # --------------------------------------------------------------------------
+# Contacts.app 이 동기화 중이면 한 건 쓰기에 수 분 걸리기도 한다(2026-11-28 실측: 4분 넘게 응답이 없다가 뒤늦게 생성됨).
+# AppleEvent 기본 타임아웃(120초)도 스크립트 안 `with timeout` 으로 늘린다(이 값보다 약간 짧게).
+OSASCRIPT_TIMEOUT = 300
+
+_TIMEOUT_MSG = (
+    f"시간 초과({OSASCRIPT_TIMEOUT}초) — Automation 권한 팝업이 떠 있는지 확인하세요.\n"
+    "Contacts.app 이 바쁘면(동기화 중) 요청이 늦게 처리되어 연락처가 나중에 생길 수 있습니다.\n"
+    "다시 실행하기 전에 `contacts show <이름>` 으로 이미 생겼는지 먼저 확인하세요(중복 방지).")
+
 _ADD_APPLESCRIPT = r'''on run argv
   set theFirst to item 1 of argv
   set theLast to item 2 of argv
@@ -390,24 +439,26 @@ _ADD_APPLESCRIPT = r'''on run argv
   set theTitle to item 4 of argv
   set nPhones to (item 5 of argv) as integer
   set i to 6
+  with timeout of 280 seconds
   tell application "Contacts"
     set p to make new person with properties {first name:theFirst, last name:theLast}
     if theOrg is not "" then set organization of p to theOrg
     if theTitle is not "" then set job title of p to theTitle
     if theFirst is "" and theLast is "" and theOrg is not "" then set company of p to true
     repeat nPhones times
-      make new phone at end of phones of p with properties {label:"mobile", value:(item i of argv)}
-      set i to i + 1
+      make new phone at end of phones of p with properties {label:(item i of argv), value:(item (i + 1) of argv)}
+      set i to i + 2
     end repeat
     set nEmails to (item i of argv) as integer
     set i to i + 1
     repeat nEmails times
-      make new email at end of emails of p with properties {label:"home", value:(item i of argv)}
-      set i to i + 1
+      make new email at end of emails of p with properties {label:(item i of argv), value:(item (i + 1) of argv)}
+      set i to i + 2
     end repeat
     save
     return id of p
   end tell
+  end timeout
 end run
 '''
 
@@ -415,24 +466,31 @@ end run
 def add_via_contacts(first, last, org, title, phones, emails):
     """Create a person in Contacts.app via osascript. Returns (ok, message).
 
-    All values ride in argv (no escaping pitfalls). Writes to the DEFAULT
-    account (usually iCloud). Requires Automation permission for Contacts.
+    phones/emails: [(label_alias, value)]. All values ride in argv (no escaping
+    pitfalls). Writes to the DEFAULT account (usually iCloud). Requires
+    Automation permission for Contacts.
     """
-    argv = [first, last, org, title, str(len(phones)), *phones,
-            str(len(emails)), *emails]
+    argv = [first, last, org, title, str(len(phones))]
+    for lab, val in phones:
+        argv += [PHONE_LABELS[lab], val]
+    argv.append(str(len(emails)))
+    for lab, val in emails:
+        argv += [EMAIL_LABELS[lab], val]
     try:
         p = subprocess.run(
             ["osascript", "-", *argv],
             input=_ADD_APPLESCRIPT, text=True,
-            capture_output=True, timeout=30,
+            capture_output=True, timeout=OSASCRIPT_TIMEOUT,
         )
     except FileNotFoundError:
         return False, "osascript를 찾을 수 없습니다 (macOS 전용 기능입니다)."
     except subprocess.TimeoutExpired:
-        return False, "시간 초과 — Automation 권한 팝업이 떠 있는지 확인하세요."
+        return False, _TIMEOUT_MSG
     if p.returncode == 0:
         return True, (p.stdout or "").strip()
     err = (p.stderr or p.stdout or "").strip()
+    if "-1712" in err:
+        return False, _TIMEOUT_MSG
     if "-1743" in err or "Not authorized" in err or "not allowed" in err:
         return False, (
             "Contacts 제어 권한이 없습니다 (Automation 필요).\n"
@@ -460,8 +518,12 @@ def cmd_add(cards, args):
     first, last = _resolve_name(args)
     org = (args.org or "").strip()
     title = (args.title or "").strip()
-    phones = [p.strip() for p in (args.phone or []) if p.strip()]
-    emails = [e.strip() for e in (args.email or []) if e.strip()]
+    # 기본 라벨: 전화 mobile, 이메일은 --org 가 있으면 work(업무 연락처) 아니면 home.
+    email_default = "work" if org else "home"
+    phones = [parse_labeled(p, PHONE_LABELS, "mobile")
+              for p in (args.phone or []) if p.strip()]
+    emails = [parse_labeled(e, EMAIL_LABELS, email_default)
+              for e in (args.email or []) if e.strip()]
 
     if not (first or last or org):
         _die("이름(표시이름 또는 --first/--last) 또는 --org 중 하나는 필요합니다.")
@@ -475,10 +537,10 @@ def cmd_add(cards, args):
         lines.append(f"  소속   : {org}" + (f" / {title}" if title else ""))
     elif title:
         lines.append(f"  직함   : {title}")
-    for n in phones:
-        lines.append(f"  📞 {n}  [mobile]")
-    for e in emails:
-        lines.append(f"  ✉️  {e}  [home]")
+    for lab, n in phones:
+        lines.append(f"  📞 {n}  [{lab}]")
+    for lab, e in emails:
+        lines.append(f"  ✉️  {e}  [{lab}]")
     lines.append("  대상   : 기본 계정(보통 iCloud) — 이후 동기화됨")
     preview = "\n".join(lines)
 
@@ -486,7 +548,7 @@ def cmd_add(cards, args):
     # first/last/org 조각을 따로 검색하면 '우' 같은 1글자에 수백 건 오탐이 난다.
     dupes = []
     seen = set()
-    for q in filter(None, [disp, *phones, *emails]):
+    for q in filter(None, [disp, *(v for _, v in phones), *(v for _, v in emails)]):
         hits = lookup_handle(cards, q) if ("@" in q or digits(q)) else search_cards(cards, q)
         for c in hits:
             if id(c) not in seen:
@@ -586,8 +648,12 @@ def main(argv=None):
     sp.add_argument("--last", help="성(last name)")
     sp.add_argument("--org", help="소속/회사")
     sp.add_argument("--title", help="직함")
-    sp.add_argument("--phone", action="append", help="전화(여러 번 가능)")
-    sp.add_argument("--email", action="append", help="이메일(여러 번 가능)")
+    sp.add_argument("--phone", action="append", metavar="[라벨:]번호",
+                    help="전화(여러 번 가능). 라벨: " + "/".join(PHONE_LABELS)
+                    + " (기본 mobile). 예: work:064-710-3392")
+    sp.add_argument("--email", action="append", metavar="[라벨:]주소",
+                    help="이메일(여러 번 가능). 라벨: " + "/".join(EMAIL_LABELS)
+                    + " (기본: --org 있으면 work, 없으면 home). 예: home:a@b.com")
     sp.add_argument("--force", action="store_true", help="확인·중복경고 건너뛰고 생성")
     sp.add_argument("--dry-run", action="store_true", help="미리보기만, 생성 안 함")
 

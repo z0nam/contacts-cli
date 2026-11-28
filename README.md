@@ -25,6 +25,8 @@ contacts list [--limit N] [--json]  # 전체 간략 목록
 # 연락처 추가 (Contacts.app 경유, 미리보기+확인. Automation 권한 필요)
 contacts add "홍길동" --phone 010-1234-5678 --email a@b.com --org "회사" [--title 팀장]
 contacts add --first John --last Smith --phone ... [--dry-run] [--force]
+# 라벨은 `라벨:값` (값마다 따로). 전화 기본 mobile, 이메일 기본은 --org 있으면 work 아니면 home
+contacts add --last 홍 --first 길동 --org 도청 --phone work:064-710-0000 --phone 010-1234-5678 --email home:a@b.com
 ```
 
 ## 설계 노트
@@ -42,7 +44,12 @@ contacts add --first John --last Smith --phone ... [--dry-run] [--force]
   손상·덮어쓰기 위험. 대신 **Contacts.app을 osascript로 구동**(공식 경로). 이름/번호/이메일은
   AppleScript 문자열 보간이 아니라 **argv로 전달**해 인젝션을 원천 차단(messages-cli send와 동일).
   기본 = 미리보기 + 중복검색 + 확인, `--force`로 스킵, 비대화형은 `--force` 필수. **Automation 권한** 필요.
+- **라벨은 `라벨:값`**: `--phone-label` 같은 별도 옵션 대신 값 앞에 붙인다. 번호가 여럿일 때
+  (사무실 유선 + 휴대폰) 값마다 라벨이 다르기 때문이다. 접두어가 표준 라벨 목록
+  (전화 mobile/iphone/main/home/work/other/homefax/workfax/pager, 이메일 home/work/school/icloud/other,
+  한글 별칭 휴대폰·직장·회사·집·기타)에 있을 때만 라벨로 본다. 목록에 없는 접두어는 오타로 보고
+  멈춘다(`wrok:010…` 이 그대로 번호로 저장되는 것 방지).
 
 ## 범위 밖
-기존 연락처 **수정·삭제**(추가 add는 지원), vCard 내보내기, 탭 자동완성, 라벨/계정 지정.
+기존 연락처 **수정·삭제**(추가 add는 지원), vCard 내보내기, 탭 자동완성, 계정 지정, 커스텀 라벨.
 연락처를 **대량**으로 iCloud에 넣는 쪽은 `ji-google-workspace-admin/contacts/`(조직 명부 CardDAV) 참조.
